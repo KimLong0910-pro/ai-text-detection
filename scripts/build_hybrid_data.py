@@ -12,25 +12,25 @@ INPUT_FILE = "data/processed/human_binhvq_10k.jsonl"
 OLLAMA_URL = "http://localhost:11434/api/generate"
 
 # Bật True để test 15 mẫu (5 mẫu/model). Khi chạy thật 5.000 mẫu đổi thành False.
-IS_TEST_MODE = True
+IS_TEST_MODE = False
 
 if IS_TEST_MODE:
     OUTPUT_FILE = "data/processed/hybrid_binhvq_test.jsonl"
     START_INDEX = 0
-    END_INDEX = 15
+    END_INDEX = 90
     MODEL_BATCHES = [
-        ("qwen2.5:7b", 0, 5),
-        ("gemma2:9b", 5, 10),
-        ("llama3.1:8b", 10, 15),
+        ("qwen2.5:7b", 0, 30),
+        ("gemma2:9b", 30, 60),
+        ("llama3.1:8b", 60, 90),
     ]
 else:
-    OUTPUT_FILE = "data/processed/hybrid_binhvq_part1_long.jsonl"
+    OUTPUT_FILE = "data/processed/hybrid_binhvq_10k.jsonl"
     START_INDEX = 0
-    END_INDEX = 5000
+    END_INDEX = 10000
     MODEL_BATCHES = [
-        ("qwen2.5:7b", 0, 1700),
-        ("gemma2:9b", 1700, 3400),
-        ("llama3.1:8b", 3400, 5000),
+        ("qwen2.5:7b", 0, 3334),
+        ("gemma2:9b", 3334, 6667),
+        ("llama3.1:8b", 6667, 10000),
     ]
 
 REFUSAL_PATTERNS = (
@@ -50,7 +50,7 @@ def get_model_for_index(idx: int) -> str:
 
 
 def find_sentence_cut(words: list, target_ratio: float) -> int:
-    target_idx = max(30, int(len(words) * target_ratio))
+    target_idx = max(25, int(len(words) * target_ratio))
     best_idx = None
     min_dist = 999
     for i in range(max(25, target_idx - 25), min(len(words) - 20, target_idx + 25)):
@@ -83,7 +83,7 @@ def call_ollama(
         "options": {
             "temperature": temperature,
             "top_p": 0.9,
-            "num_predict": 260,
+            "num_predict": 150,
         },
     }
     resp = requests.post(OLLAMA_URL, json=payload, timeout=180)
@@ -108,7 +108,7 @@ def clean_ai_output(text: str, prefix_text: str) -> str:
 
 
 def is_valid_ai_output(ai_part: str) -> bool:
-    if len(ai_part.split()) < 20:
+    if len(ai_part.split()) < 25:
         return False
     lower_head = ai_part[:80].lower()
     if any(p in lower_head for p in REFUSAL_PATTERNS):
@@ -152,7 +152,7 @@ def main():
 
             rng = random.Random(42 + idx)
             words = rec["text"].split()
-            cut_idx = find_sentence_cut(words, rng.uniform(0.3, 0.6))
+            cut_idx = find_sentence_cut(words, rng.uniform(0.25, 0.45))
             human_prefix = " ".join(words[:cut_idx])
 
             primary_model = get_model_for_index(idx)
@@ -167,7 +167,7 @@ def main():
             for model_name, temp in attempts:
                 try:
                     raw_ai = call_ollama(
-                        model_name, human_prefix, target_words=120, temperature=temp
+                        model_name, human_prefix, target_words=90, temperature=temp
                     )
                     cleaned = clean_ai_output(raw_ai, human_prefix)
                     if is_valid_ai_output(cleaned):
