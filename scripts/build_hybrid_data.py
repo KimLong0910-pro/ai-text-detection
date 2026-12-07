@@ -11,7 +11,7 @@ from tqdm import tqdm
 INPUT_FILE = "data/processed/human_binhvq_10k.jsonl"
 OLLAMA_URL = "http://localhost:11434/api/generate"
 
-# Bật True để test 15 mẫu (5 mẫu/model). Khi chạy thật 5.000 mẫu đổi thành False.
+# Bật True để test 90 mẫu (30 mẫu/model). Khi chạy thật 10.000 mẫu để False.
 IS_TEST_MODE = False
 
 if IS_TEST_MODE:
@@ -39,6 +39,8 @@ REFUSAL_PATTERNS = (
     "i cannot",
     "i can't",
     "as an ai",
+    "dưới đây là",
+    "phần viết tiếp",
 )
 
 
@@ -65,14 +67,15 @@ def find_sentence_cut(words: list, target_ratio: float) -> int:
 def call_ollama(
     model_name: str,
     prefix_text: str,
-    target_words: int = 120,
+    target_words: int = 90,
     temperature: float = 0.7,
+    seed: int = 42,
 ) -> str:
     prompt = (
-        "Bạn là một cây bút báo chí tiếng Việt. Hãy viết tiếp đoạn văn sau ít nhất 2 đến 3 câu "
+        "Bạn là một cây bút báo chí tiếng Việt. Hãy viết tiếp đoạn văn sau khoảng 2 đến 3 câu "
         "một cách tự nhiên, giữ nguyên văn phong, ngữ cảnh và không lặp lại câu đã cho. "
-        f"Chỉ trả về phần nội dung viết tiếp bằng tiếng Việt (khoảng {target_words} từ), "
-        "không thêm lời dẫn:\n\n"
+        f"Chỉ trả về đoạn văn xuôi viết tiếp bằng tiếng Việt chuẩn (khoảng {target_words} từ), "
+        "tuyệt đối không dùng gạch đầu dòng, không in đậm và không thêm lời dẫn:\n\n"
         f"{prefix_text}"
     )
     payload = {
@@ -84,6 +87,7 @@ def call_ollama(
             "temperature": temperature,
             "top_p": 0.9,
             "num_predict": 150,
+            "seed": seed,
         },
     }
     resp = requests.post(OLLAMA_URL, json=payload, timeout=180)
@@ -95,7 +99,11 @@ def clean_ai_output(text: str, prefix_text: str) -> str:
     text = unicodedata.normalize("NFC", text)
     if text.startswith(prefix_text):
         text = text[len(prefix_text) :].strip()
+
     text = re.sub(r"^(Tiếp theo:|Phần viết tiếp:)\s*", "", text, flags=re.IGNORECASE)
+    # Xóa sạch ký tự định dạng Markdown (*, #, `) và gạch đầu dòng để tránh mô hình học vẹt
+    text = re.sub(r"[*#`]+", "", text)
+    text = re.sub(r"(^|\n)\s*[-•]\s+", " ", text)
     text = re.sub(r"\s+", " ", text).strip()
 
     # Cắt bỏ câu bị ngắt lửng ở cuối nếu chạm trần num_predict
@@ -108,11 +116,28 @@ def clean_ai_output(text: str, prefix_text: str) -> str:
 
 
 def is_valid_ai_output(ai_part: str) -> bool:
-    if len(ai_part.split()) < 25:
+    words = ai_part.split()
+    if len(words) < 25:
         return False
+
     lower_head = ai_part[:80].lower()
     if any(p in lower_head for p in REFUSAL_PATTERNS):
         return False
+
+    # Chặn ký tự tiếng Trung/Nhật/Hàn (lỗi đặc trưng của Qwen)
+    if re.search(r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]", ai_part):
+        return False
+
+    # Chặn từ viết thường không dấu ngoại lai (như "pasang") không thuộc âm tiết tiếng Việt
+    foreign_lowercase = [
+        w.strip(".,!?;:\"'()")
+        for w in words
+        if re.fullmatch(r"[a-z]{5,}", w.strip(".,!?;:\"'()"))
+        and not re.search(r"(nh|ng|ch|th|tr|ph|kh|gh|gi|qu|ươ|ưa|uô|iê|yê)", w.lower())
+    ]
+    if len(foreign_lowercase) >= 1:
+        return False
+
     return True
 
 
@@ -158,16 +183,20 @@ def main():
             primary_model = get_model_for_index(idx)
             # Thử lại tối đa 3 lần trên đúng model đang nằm sẵn trong RAM để tránh tràn 16GB
             attempts = [
-                (primary_model, 0.7),
-                (primary_model, 0.85),
-                (primary_model, 1.0),
+                (primary_model, 0.70, 42 + idx),
+                (primary_model, 0.85, 10042 + idx),
+                (primary_model, 0.95, 20042 + idx),
             ]
 
             ai_part = ""
-            for model_name, temp in attempts:
+            for model_name, temp, seed in attempts:
                 try:
                     raw_ai = call_ollama(
-                        model_name, human_prefix, target_words=90, temperature=temp
+                        model_name,
+                        human_prefix,
+                        target_words=90,
+                        temperature=temp,
+                        seed=seed,
                     )
                     cleaned = clean_ai_output(raw_ai, human_prefix)
                     if is_valid_ai_output(cleaned):

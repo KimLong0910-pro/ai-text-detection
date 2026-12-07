@@ -145,26 +145,26 @@ from tqdm import tqdm
 INPUT_FILE = "data/processed/human_binhvq_10k.jsonl"
 OLLAMA_URL = "http://localhost:11434/api/generate"
 
-# Bật True để test 15 mẫu (5 mẫu/model). Khi chạy thật 5.000 mẫu đổi thành False.
-IS_TEST_MODE = True
+# Bật True để test 90 mẫu (30 mẫu/model). Khi chạy thật 10.000 mẫu để False.
+IS_TEST_MODE = False
 
 if IS_TEST_MODE:
     OUTPUT_FILE = "data/processed/hybrid_binhvq_test.jsonl"
     START_INDEX = 0
-    END_INDEX = 15
+    END_INDEX = 90
     MODEL_BATCHES = [
-        ("qwen2.5:7b", 0, 5),
-        ("gemma2:9b", 5, 10),
-        ("llama3.1:8b", 10, 15),
+        ("qwen2.5:7b", 0, 30),
+        ("gemma2:9b", 30, 60),
+        ("llama3.1:8b", 60, 90),
     ]
 else:
-    OUTPUT_FILE = "data/processed/hybrid_binhvq_part1_long.jsonl"
+    OUTPUT_FILE = "data/processed/hybrid_binhvq_10k.jsonl"
     START_INDEX = 0
-    END_INDEX = 5000
+    END_INDEX = 10000
     MODEL_BATCHES = [
-        ("qwen2.5:7b", 0, 1700),
-        ("gemma2:9b", 1700, 3400),
-        ("llama3.1:8b", 3400, 5000),
+        ("qwen2.5:7b", 0, 3334),
+        ("gemma2:9b", 3334, 6667),
+        ("llama3.1:8b", 6667, 10000),
     ]
 
 REFUSAL_PATTERNS = (
@@ -173,6 +173,8 @@ REFUSAL_PATTERNS = (
     "i cannot",
     "i can't",
     "as an ai",
+    "dưới đây là",
+    "phần viết tiếp",
 )
 
 
@@ -184,7 +186,7 @@ def get_model_for_index(idx: int) -> str:
 
 
 def find_sentence_cut(words: list, target_ratio: float) -> int:
-    target_idx = max(30, int(len(words) * target_ratio))
+    target_idx = max(25, int(len(words) * target_ratio))
     best_idx = None
     min_dist = 999
     for i in range(max(25, target_idx - 25), min(len(words) - 20, target_idx + 25)):
@@ -199,14 +201,15 @@ def find_sentence_cut(words: list, target_ratio: float) -> int:
 def call_ollama(
     model_name: str,
     prefix_text: str,
-    target_words: int = 120,
+    target_words: int = 90,
     temperature: float = 0.7,
+    seed: int = 42,
 ) -> str:
     prompt = (
-        "Bạn là một cây bút báo chí tiếng Việt. Hãy viết tiếp đoạn văn sau ít nhất 2 đến 3 câu "
+        "Bạn là một cây bút báo chí tiếng Việt. Hãy viết tiếp đoạn văn sau khoảng 2 đến 3 câu "
         "một cách tự nhiên, giữ nguyên văn phong, ngữ cảnh và không lặp lại câu đã cho. "
-        f"Chỉ trả về phần nội dung viết tiếp bằng tiếng Việt (khoảng {target_words} từ), "
-        "không thêm lời dẫn:\n\n"
+        f"Chỉ trả về đoạn văn xuôi viết tiếp bằng tiếng Việt chuẩn (khoảng {target_words} từ), "
+        "tuyệt đối không dùng gạch đầu dòng, không in đậm và không thêm lời dẫn:\n\n"
         f"{prefix_text}"
     )
     payload = {
@@ -217,7 +220,8 @@ def call_ollama(
         "options": {
             "temperature": temperature,
             "top_p": 0.9,
-            "num_predict": 260,
+            "num_predict": 150,
+            "seed": seed,
         },
     }
     resp = requests.post(OLLAMA_URL, json=payload, timeout=180)
@@ -229,7 +233,11 @@ def clean_ai_output(text: str, prefix_text: str) -> str:
     text = unicodedata.normalize("NFC", text)
     if text.startswith(prefix_text):
         text = text[len(prefix_text) :].strip()
+
     text = re.sub(r"^(Tiếp theo:|Phần viết tiếp:)\s*", "", text, flags=re.IGNORECASE)
+    # Xóa sạch ký tự định dạng Markdown (*, #, `) và gạch đầu dòng để tránh mô hình học vẹt
+    text = re.sub(r"[*#`]+", "", text)
+    text = re.sub(r"(^|\n)\s*[-•]\s+", " ", text)
     text = re.sub(r"\s+", " ", text).strip()
 
     # Cắt bỏ câu bị ngắt lửng ở cuối nếu chạm trần num_predict
@@ -242,11 +250,28 @@ def clean_ai_output(text: str, prefix_text: str) -> str:
 
 
 def is_valid_ai_output(ai_part: str) -> bool:
-    if len(ai_part.split()) < 20:
+    words = ai_part.split()
+    if len(words) < 25:
         return False
+
     lower_head = ai_part[:80].lower()
     if any(p in lower_head for p in REFUSAL_PATTERNS):
         return False
+
+    # Chặn ký tự tiếng Trung/Nhật/Hàn (lỗi đặc trưng của Qwen)
+    if re.search(r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]", ai_part):
+        return False
+
+    # Chặn từ viết thường không dấu ngoại lai (như "pasang") không thuộc âm tiết tiếng Việt
+    foreign_lowercase = [
+        w.strip(".,!?;:\"'()")
+        for w in words
+        if re.fullmatch(r"[a-z]{5,}", w.strip(".,!?;:\"'()"))
+        and not re.search(r"(nh|ng|ch|th|tr|ph|kh|gh|gi|qu|ươ|ưa|uô|iê|yê)", w.lower())
+    ]
+    if len(foreign_lowercase) >= 1:
+        return False
+
     return True
 
 
@@ -258,7 +283,7 @@ def load_done_ids(filepath: str) -> set:
         for line in f:
             try:
                 done.add(json.loads(line)["parent_human_id"])
-            except Exception:
+            except Exception:  # noqa: S112
                 continue
     return done
 
@@ -286,28 +311,32 @@ def main():
 
             rng = random.Random(42 + idx)
             words = rec["text"].split()
-            cut_idx = find_sentence_cut(words, rng.uniform(0.3, 0.6))
+            cut_idx = find_sentence_cut(words, rng.uniform(0.25, 0.45))
             human_prefix = " ".join(words[:cut_idx])
 
             primary_model = get_model_for_index(idx)
             # Thử lại tối đa 3 lần trên đúng model đang nằm sẵn trong RAM để tránh tràn 16GB
             attempts = [
-                (primary_model, 0.7),
-                (primary_model, 0.85),
-                (primary_model, 1.0),
+                (primary_model, 0.70, 42 + idx),
+                (primary_model, 0.85, 10042 + idx),
+                (primary_model, 0.95, 20042 + idx),
             ]
 
             ai_part = ""
-            for model_name, temp in attempts:
+            for model_name, temp, seed in attempts:
                 try:
                     raw_ai = call_ollama(
-                        model_name, human_prefix, target_words=120, temperature=temp
+                        model_name,
+                        human_prefix,
+                        target_words=90,
+                        temperature=temp,
+                        seed=seed,
                     )
                     cleaned = clean_ai_output(raw_ai, human_prefix)
                     if is_valid_ai_output(cleaned):
                         ai_part = cleaned
                         break
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001
                     print(f"\n[Chờ 3s thử lại {rec['id']} với {model_name}]: {e}")
                     time.sleep(3)
 
@@ -410,18 +439,22 @@ HUMAN_FILE = "data/processed/human_binhvq_10k.jsonl"
 # Đổi thành "data/processed/hybrid_binhvq_part1_long.jsonl" khi kiểm tra bản chạy thật 5.000 mẫu
 HYBRID_FILE = "data/processed/hybrid_binhvq_test.jsonl"
 
+MAX_HUMAN_GOOD_DISPLAY = 0  # Số mẫu Human tốt muốn in thử
+MAX_HUMAN_BAD_DISPLAY = 0 # Số mẫu Human lỗi muốn in thử
 MAX_HYBRID_DISPLAY = 15
 USE_COLORS = True  # Tô màu phân biệt trên Terminal macOS
 
 # Mã màu ANSI cho Terminal
 C_RESET = "\033[0m" if USE_COLORS else ""
-C_HUMAN = "\033[96m" if USE_COLORS else ""          # Xanh lơ nhạt: Phần người viết
-C_AI = "\033[92m" if USE_COLORS else ""             # Xanh lá nhạt: Phần AI viết tiếp
-C_MARKER = "\033[1;93m" if USE_COLORS else ""       # Vàng đậm: Mốc ranh giới chuyển tiếp
-C_WARN = "\033[91m" if USE_COLORS else ""           # Đỏ chữ: Cảnh báo lỗi
-C_ERR_BG = "\033[1;41;97m" if USE_COLORS else "【"  # Nền đỏ chữ trắng: Bôi đậm đúng chỗ lỗi
+C_HUMAN = "\033[96m" if USE_COLORS else ""  # Xanh lơ nhạt: Phần người viết
+C_AI = "\033[92m" if USE_COLORS else ""  # Xanh lá nhạt: Phần AI viết tiếp
+C_MARKER = "\033[1;93m" if USE_COLORS else ""  # Vàng đậm: Mốc ranh giới chuyển tiếp
+C_WARN = "\033[91m" if USE_COLORS else ""  # Đỏ chữ: Cảnh báo lỗi
+C_ERR_BG = (
+    "\033[1;41;97m" if USE_COLORS else "【"
+)  # Nền đỏ chữ trắng: Bôi đậm đúng chỗ lỗi
 C_ERR_END = "\033[0m" if USE_COLORS else "】"
-C_NOTE = "\033[95m" if USE_COLORS else ""           # Tím nhạt: Nhận xét phân tích
+C_NOTE = "\033[95m" if USE_COLORS else ""  # Tím nhạt: Nhận xét phân tích
 
 LLM_CHAT_ARTIFACTS = (
     "dưới đây là",
@@ -446,9 +479,37 @@ AI_CLICHE_TRANSITIONS = (
 )
 
 VI_STOPWORDS = {
-    "và", "của", "là", "các", "những", "được", "trong", "cho", "với", "tại",
-    "đã", "đang", "sẽ", "về", "từ", "này", "đó", "khi", "để", "như", "một",
-    "có", "không", "người", "năm", "ngày", "theo", "cũng", "nhưng", "vào", "ra",
+    "và",
+    "của",
+    "là",
+    "các",
+    "những",
+    "được",
+    "trong",
+    "cho",
+    "với",
+    "tại",
+    "đã",
+    "đang",
+    "sẽ",
+    "về",
+    "từ",
+    "này",
+    "đó",
+    "khi",
+    "để",
+    "như",
+    "một",
+    "có",
+    "không",
+    "người",
+    "năm",
+    "ngày",
+    "theo",
+    "cũng",
+    "nhưng",
+    "vào",
+    "ra",
 }
 
 
@@ -497,7 +558,9 @@ def evaluate_human(item: dict) -> tuple[list, str]:
     if text and text[0].islower():
         warnings.append("Chữ cái đầu đoạn viết thường")
         first_word = words[0] if words else text[0]
-        highlighted = f"{C_ERR_BG}{first_word}{C_ERR_END}" + highlighted[len(first_word) :]
+        highlighted = (
+            f"{C_ERR_BG}{first_word}{C_ERR_END}" + highlighted[len(first_word) :]
+        )
 
     # 6. Cuối bài thiếu dấu kết câu
     if text and not text.endswith((".", "!", "?", '"', "”")):
@@ -512,7 +575,9 @@ def evaluate_human(item: dict) -> tuple[list, str]:
         warnings.append(
             f"Quá nhiều con số ({len(num_tokens)}/{len(words)} từ - dễ là tin tỷ số/xổ số)"
         )
-        highlighted = re.sub(r"(\b\S*\d\S*\b)", rf"{C_ERR_BG}\1{C_ERR_END}", highlighted)
+        highlighted = re.sub(
+            r"(\b\S*\d\S*\b)", rf"{C_ERR_BG}\1{C_ERR_END}", highlighted
+        )
 
     # 8. Tỷ lệ từ tiếng Anh / không dấu quá cao (>25%)
     ascii_tokens = [w for w in words if re.fullmatch(r"[A-Za-z]{4,}", w)]
@@ -520,7 +585,9 @@ def evaluate_human(item: dict) -> tuple[list, str]:
         warnings.append(
             f"Nhiều từ tiếng Anh/không dấu ({len(ascii_tokens)}/{len(words)} từ)"
         )
-        highlighted = re.sub(r"\b([A-Za-z]{4,})\b", rf"{C_ERR_BG}\1{C_ERR_END}", highlighted)
+        highlighted = re.sub(
+            r"\b([A-Za-z]{4,})\b", rf"{C_ERR_BG}\1{C_ERR_END}", highlighted
+        )
 
     return warnings, highlighted
 
@@ -657,7 +724,7 @@ def inspect_human():
     avg_words = sum(word_counts) / len(word_counts) if word_counts else 0
     print(
         f"Tổng số mẫu: {len(samples)} | Trung bình: {avg_words:.1f} từ/mẫu | "
-        f"✅ Đạt chuẩn: {len(good_samples)} ({len(good_samples)/max(1,len(samples))*100:.1f}%) | "
+        f"✅ Đạt chuẩn: {len(good_samples)} ({len(good_samples) / max(1, len(samples)) * 100:.1f}%) | "
         f"⚠️ Bị gắn cờ: {len(bad_samples)}"
     )
     if reason_stats:
@@ -666,15 +733,21 @@ def inspect_human():
             print(f"   - {k}: {v} mẫu")
 
     random.seed(42)
-    print("\n--- IN THỬ 3 MẪU HUMAN ✅ TỐT (NGẪU NHIÊN) ---")
-    for item in random.sample(good_samples, min(3, len(good_samples))):
-        print(f"[{item['id']}] ({item['word_count']} từ) | Nguồn: {item['source_file']}")
+    num_good = min(MAX_HUMAN_GOOD_DISPLAY, len(good_samples))
+    print(f"\n--- IN THỬ {num_good} MẪU HUMAN ✅ TỐT (NGẪU NHIÊN) ---")
+    for item in random.sample(good_samples, num_good):
+        print(
+            f"[{item['id']}] ({item['word_count']} từ) | Nguồn: {item['source_file']}"
+        )
         print(f"   {C_HUMAN}{item['text']}{C_RESET}\n")
 
     if bad_samples:
-        print("--- IN THỬ TỐI ĐA 5 MẪU HUMAN ⚠️ CẦN XEM LẠI ---")
-        for item, w_list, highlighted in bad_samples[:5]:
-            print(f"[{item['id']}] ({item['word_count']} từ) | {C_WARN}Lý do: {', '.join(w_list)}{C_RESET}")
+        num_bad = min(MAX_HUMAN_BAD_DISPLAY, len(bad_samples))
+        print(f"--- IN THỬ {num_bad} MẪU HUMAN ⚠️ CẦN XEM LẠI ---")
+        for item, w_list, highlighted in bad_samples[:num_bad]:
+            print(
+                f"[{item['id']}] ({item['word_count']} từ) | {C_WARN}Lý do: {', '.join(w_list)}{C_RESET}"
+            )
             print(f"   📝 Văn bản đánh dấu lỗi:\n      {highlighted}\n")
             print("-" * 95)
 
@@ -710,7 +783,7 @@ def inspect_hybrid():
 
     print(
         f"TỔNG KẾT HYBRID: ✅ Đạt chuẩn {len(good_samples)}/{len(samples)} mẫu "
-        f"({len(good_samples)/max(1,len(samples))*100:.1f}%) | ⚠️ Bị gắn cờ: {len(bad_samples)}"
+        f"({len(good_samples) / max(1, len(samples)) * 100:.1f}%) | ⚠️ Bị gắn cờ: {len(bad_samples)}"
     )
     print("Thống kê chất lượng theo từng Model AI:")
     for m, st in model_stats.items():

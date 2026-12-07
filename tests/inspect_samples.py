@@ -8,8 +8,8 @@ HUMAN_FILE = "data/processed/human_binhvq_10k.jsonl"
 # Đổi thành "data/processed/hybrid_binhvq_part1_long.jsonl" khi kiểm tra bản chạy thật 5.000 mẫu
 HYBRID_FILE = "data/processed/hybrid_binhvq_test.jsonl"
 
-MAX_HUMAN_GOOD_DISPLAY = 3  # Số mẫu Human tốt muốn in thử
-MAX_HUMAN_BAD_DISPLAY = 15 # Số mẫu Human lỗi muốn in thử
+MAX_HUMAN_GOOD_DISPLAY = 0  # Số mẫu Human tốt muốn in thử
+MAX_HUMAN_BAD_DISPLAY = 0 # Số mẫu Human lỗi muốn in thử
 MAX_HYBRID_DISPLAY = 15
 USE_COLORS = True  # Tô màu phân biệt trên Terminal macOS
 
