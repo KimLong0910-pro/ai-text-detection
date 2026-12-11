@@ -1,13 +1,12 @@
-# -*- coding: utf-8 -*-
 """
 SINH BỘ LAI (gocAI.jsonl): PHẦN ĐẦU NGƯỜI VIẾT + PHẦN SAU AI VIẾT TIẾP  –  tổng ~120 từ
 Dành cho máy 16GB: chạy lần lượt từng model, mỗi lúc chỉ 1 model trong bộ nhớ.
 
 Cách tạo mỗi văn bản lai:
-  1. Lấy một bài người viết trong goc.jsonl, tách câu.
-  2. Giữ ngẫu nhiên các câu đầu sao cho phần người chiếm 20–80% độ dài (ít nhất ~15 từ).
-  3. Đưa phần đó cho LLM viết tiếp phần còn lại (ít nhất 2 câu).
-  4. Ghép lại, tự ghi vị trí ranh giới (boundary_word = số từ của phần người).
+1. Lấy một bài người viết trong goc.jsonl, tách câu.
+2. Giữ ngẫu nhiên các câu đầu sao cho phần người chiếm 20–80% độ dài (ít nhất ~15 từ).
+3. Đưa phần đó cho LLM viết tiếp phần còn lại (ít nhất 2 câu).
+4. Ghép lại, tự ghi vị trí ranh giới (boundary_word = số từ của phần người).
 
 Đầu ra gocAI.jsonl, mỗi dòng gồm:
   id, text, parent_id, llm, human_part, ai_part, boundary_word, n_words
@@ -16,7 +15,7 @@ Chuẩn bị (1 lần):
   ollama pull qwen3:8b
   ollama pull gemma3:4b
   ollama pull llama3.1:8b
-  pip install requests
+  pip install requests tqdm
   export OLLAMA_MAX_LOADED_MODELS=1     # chạy trước "ollama serve"
 
 Chạy:  caffeinate -i python gen_gocAI.py     (bị ngắt -> chạy lại, tự chạy tiếp)
@@ -27,17 +26,24 @@ Chạy:  caffeinate -i python gen_gocAI.py     (bị ngắt -> chạy lại, t�
 # ================================================================
 import json, os, re, random, time, unicodedata, collections
 import requests
+from tqdm import tqdm
 
 INPUT_HUMAN = "data/processed/goc_2k.jsonl"         # nên dùng bộ bài người viết KHÁC với goc.jsonl nếu có (ví dụ goc_lai.jsonl)
 OUTPUT      = "data/processed/gocAI_Phat.jsonl"
-MODELS      = ["qwen2.5:7b", "gemma2:9b", "llama3.1:8b"]
+MODELS    = ["qwen2.5:7b", "gemma2:9b", "llama3.1:8b"]
+# MODELS    = ["gemma2:9b", "llama3.1:8b", "qwen2.5:7b"]
+# MODELS    = ["llama3.1:8b", "qwen2.5:7b", "gemma2:9b"]
+# MODELS    = ["gemma2:9b"]
+# MODELS    = ["llama3.1:8b"]
+# MODELS    = ["qwen2.5:7b"]
+
 N_TOTAL     = 2000
-TARGET_MIN, TARGET_MAX = 110, 130  # tổng độ dài mong muốn của văn bản lai
-FINAL_MIN, FINAL_MAX   = 100, 140  # chỉ giữ văn bản lai có tổng 100–140 từ
-SHARE_MIN, SHARE_MAX   = 0.2, 0.8  # tỷ lệ phần người viết
-MIN_AI_WORDS = 25                  # phần AI tối thiểu ~2 câu
-MIN_HUMAN_WORDS = 15               # phần người tối thiểu
-MAX_RETRY   = 3
+TARGET_MIN, TARGET_MAX = 95, 145   # nới từ 110–130 lên 95–145 từ
+FINAL_MIN, FINAL_MAX   = 80, 165   # nới từ 100–140 lên 80–165 từ (vẫn < 256 token của PhoBERT)
+SHARE_MIN, SHARE_MAX   = 0.15, 0.85 # nới tỷ lệ phần người từ 20–80% lên 15–85%
+MIN_AI_WORDS = 20                  # giảm nhẹ từ 25 xuống 20 từ
+MIN_HUMAN_WORDS = 12               # giảm nhẹ từ 15 xuống 12 từ
+MAX_RETRY   = 5                    # tăng số lần thử lại từ 3 lên 5
 SEED        = 7                    # khác seed của bộ AI để chọn bài khác thứ t
 OLLAMA_URL  = "http://localhost:11434/api/generate"
 
@@ -72,16 +78,20 @@ def split_sents(text):
 nw = lambda t: len(t.split())
 
 def choose_human_part(text):
-    """Chọn k câu đầu sao cho phần người ≈ share × target. Trả về (phần người, số từ AI cần viết)."""
+    """Chọn k câu đầu (hoặc mệnh đề nếu bài chỉ có 1 câu) sao cho phần người ≈ share × target."""
     sents = split_sents(text)
     if len(sents) < 2:
+        # Nếu bài chỉ có 1 câu dài, tách tạm theo dấu phẩy/chấm phẩy để lấy phần mở đầu tự nhiên
+        sents = [s.strip() for s in re.split(r"(?<=[,;:])\s+", norm(text)) if s.strip()]
+    if len(sents) < 2:
         return None, 0
+
     target = random.randint(TARGET_MIN, TARGET_MAX)
     want = random.uniform(SHARE_MIN, SHARE_MAX) * target
     best_k, best_gap = None, 1e9
     for k in range(1, len(sents)):
         n_h = nw(" ".join(sents[:k]))
-        if n_h < MIN_HUMAN_WORDS:                           # phần người tối thiểu ~15 từ
+        if n_h < MIN_HUMAN_WORDS:
             continue
         gap = abs(n_h - want)
         if gap < best_gap:
@@ -137,8 +147,10 @@ if INPUT_HUMAN == "goc.jsonl":
 # CELL 4: Sinh văn bản lai
 # ================================================================
 t0, ok, fail = time.time(), 0, 0
+pbar = tqdm(jobs, desc="Sinh gocAI", unit="bài")
 with open(OUTPUT, "a", encoding="utf-8") as fout:
-    for k, (h, model) in enumerate(jobs, 1):
+    for k, (h, model) in enumerate(pbar, 1):
+        pbar.set_description(f"Sinh gocAI [{model}]")
         rec = None
         for attempt in range(MAX_RETRY):
             human, n_ai = choose_human_part(h["text"])
@@ -148,7 +160,7 @@ with open(OUTPUT, "a", encoding="utf-8") as fout:
                 ai = clean_ai(call_ollama(model, PROMPT.format(n=n_ai, prefix=human),
                                           round(random.uniform(0.7, 1.0), 2)), human)
             except Exception as e:
-                print(f"  Lỗi gọi {model}: {e}"); time.sleep(3); continue
+                pbar.write(f"  Lỗi gọi {model}: {e}"); time.sleep(3); continue
             total = nw(human) + nw(ai)
             ai_ok = nw(ai) >= MIN_AI_WORDS and len(split_sents(ai)) >= 2
             if ai_ok and FINAL_MIN <= total <= FINAL_MAX and not is_bad(ai):
@@ -158,14 +170,13 @@ with open(OUTPUT, "a", encoding="utf-8") as fout:
                 break
         if rec is None:
             fail += 1
+            pbar.set_postfix(OK=ok, bỏ=fail)
             continue
         fout.write(json.dumps(rec, ensure_ascii=False) + "\n"); fout.flush()
         ok += 1
-        if k % 50 == 0:
-            speed = (time.time() - t0) / k
-            print(f"{k}/{len(jobs)} [{model}] | OK {ok} | bỏ {fail} | {speed:.1f}s/bài "
-                  f"| còn khoảng {speed * (len(jobs) - k) / 3600:.1f} giờ")
+        pbar.set_postfix(OK=ok, bỏ=fail)
 
+pbar.close()
 print(f"\nXong: thêm {ok} bài, bỏ {fail} bài.")
 
 
