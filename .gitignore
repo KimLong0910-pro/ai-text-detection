@@ -22,6 +22,7 @@ __pycache__/
 # Dữ liệu lớn & Cache HuggingFace (tránh chạm giới hạn 100MB của GitHub)
 data/raw/
 data/processed/*.jsonl
+models
 *.parquet
 *.arrow
 *.zip
