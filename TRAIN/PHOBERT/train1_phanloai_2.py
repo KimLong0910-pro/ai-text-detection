@@ -123,6 +123,7 @@ def segment(t):
 
 for d in data + robust:
     d["text"] = segment(d["raw"])
+os.makedirs(os.path.dirname(SEG_CACHE), exist_ok=True)
 json.dump(cache, open(SEG_CACHE, "w", encoding="utf-8"), ensure_ascii=False)
 
 

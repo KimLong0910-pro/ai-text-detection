@@ -123,6 +123,7 @@ def segment(t):
 
 for d in data + robust:
     d["text"] = segment(d["raw"])
+os.makedirs(os.path.dirname(SEG_CACHE), exist_ok=True)
 json.dump(cache, open(SEG_CACHE, "w", encoding="utf-8"), ensure_ascii=False)
 
 
@@ -512,7 +513,7 @@ fig_val_html.update_yaxes(title_text="Giá trị (0 – 1)", range=[0, 1.08], gr
 fig_val_html.update_yaxes(title_text="Tỷ lệ sai số", range=[0, max_err_val * 1.35], gridcolor="#e2e8f0", row=1, col=2)
 fig_val_html.update_layout(template="plotly_white", hovermode="x unified", height=480, paper_bgcolor="#f8fafc", plot_bgcolor="#ffffff",
                            legend=dict(orientation="h", yanchor="bottom", y=1.08, xanchor="center", x=0.5))
-fig_val_html.write_html(f"{HTML_DIR}/html/Do_Thi_Validation.html", include_plotlyjs="cdn")
+fig_val_html.write_html(f"{HTML_DIR}/Do_Thi_Validation.html", include_plotlyjs="cdn")
 
 # 3. ĐỒ THỊ ĐỘ BỀN TẤN CÔNG (ĐỒNG BỘ TUYỆT ĐỐI PNG & HTML)
 rob_plot = rob.sort_values("recall", ascending=False)

@@ -94,6 +94,7 @@ def seg_words(t):
 for s in samples:
     hw, aw = seg_words(s["human_part"]), seg_words(s["ai_part"])
     s["words"], s["labels"], s["boundary"] = hw + aw, [0] * len(hw) + [1] * len(aw), len(hw)
+os.makedirs(os.path.dirname(SEG_CACHE), exist_ok=True)
 json.dump(cache, open(SEG_CACHE, "w", encoding="utf-8"), ensure_ascii=False)
 
 ex = next(s for s in samples if s["kind"] == "lai")
