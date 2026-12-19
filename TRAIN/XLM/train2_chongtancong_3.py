@@ -40,9 +40,9 @@ ATTACK_RATE = 0.5          # 50% mẫu AI là bản bị tấn công
 
 MODEL_NAME  = "FacebookAI/xlm-roberta-base"   # KHÔNG cần tách từ
 MAX_LEN     = 192          # XLM-R chia tiếng Việt thành nhiều token hơn PhoBERT
-BATCH       = 16           # nếu báo "out of memory": BATCH=8, GRAD_ACC=4
-GRAD_ACC    = 2            # batch hiệu dụng = 32
-EVAL_BATCH  = 32
+BATCH       = 8           # nếu báo "out of memory": BATCH=8, GRAD_ACC=4
+GRAD_ACC    = 4            # batch hiệu dụng = 32
+EVAL_BATCH  = 16
 EPOCHS      = 6            # có early stopping
 LR          = 2e-5
 WARMUP      = 0.1

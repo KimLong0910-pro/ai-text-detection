@@ -49,9 +49,9 @@ TARGET_FPR  = 0.02          # ngưỡng chọn trên val sao cho nghi oan <= 2%
 
 MODEL_NAME  = "FacebookAI/xlm-roberta-base"   # KHÔNG cần tách từ
 MAX_LEN     = 192
-BATCH       = 16            # nếu "out of memory": BATCH=8, GRAD_ACC=4
-GRAD_ACC    = 2             # batch hiệu dụng = 32
-EVAL_BATCH  = 32
+BATCH       = 8            # nếu "out of memory": BATCH=8, GRAD_ACC=4
+GRAD_ACC    = 4             # batch hiệu dụng = 32
+EVAL_BATCH  = 16
 EPOCHS      = 5             # có early stopping
 LR          = 2e-5
 WARMUP      = 0.1
